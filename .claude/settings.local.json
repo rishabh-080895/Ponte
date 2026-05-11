@@ -1,0 +1,11 @@
+{
+  "permissions": {
+    "allow": [
+      "Bash(xcodebuild -scheme Ponte -destination 'generic/platform=iOS' -quiet build)",
+      "Bash(xcodebuild -scheme Ponte -destination 'generic/platform=iOS' build)",
+      "Bash(xargs cat)",
+      "Bash(git init *)",
+      "Bash(git add *)"
+    ]
+  }
+}

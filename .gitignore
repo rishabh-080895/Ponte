@@ -1,0 +1,23 @@
+# macOS
+.DS_Store
+
+# Xcode
+*.xcuserstate
+xcuserdata/
+DerivedData/
+build/
+*.ipa
+*.dSYM.zip
+*.dSYM
+
+# Generated Xcode project (we check in project.yml, not .xcodeproj)
+Ponte.xcodeproj/
+
+# Secrets — NEVER check this in
+Config.xcconfig
+
+# SPM
+.build/
+.swiftpm/
+Packages/
+Package.resolved

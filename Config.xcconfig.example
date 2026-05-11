@@ -1,0 +1,11 @@
+// Copy this file to `Config.xcconfig` and replace the placeholder with your
+// real Anthropic API key. `Config.xcconfig` is gitignored.
+//
+//   cp Config.xcconfig.example Config.xcconfig
+//   # then edit Config.xcconfig
+
+ANTHROPIC_API_KEY = sk-ant-REPLACE_ME
+
+// Optional overrides:
+// PRODUCT_BUNDLE_IDENTIFIER = ai.fuzebox.ponte
+// DEVELOPMENT_TEAM = ABCD123456
