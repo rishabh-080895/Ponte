@@ -6,6 +6,7 @@ enum ConversationState: Equatable {
     case idle
     case listeningItalian
     case listeningEnglish
+    case pendingConfirmation   // English spoken; waiting for user to confirm before translating
     case translatingToEnglish
     case translatingToItalian
     case speakingEnglish
@@ -22,6 +23,10 @@ enum ConversationState: Equatable {
     var isSpeaking: Bool {
         self == .speakingEnglish || self == .speakingItalian
     }
+
+    var isBusy: Bool {
+        isListening || isTranslating || isSpeaking
+    }
 }
 
 @MainActor
@@ -29,9 +34,10 @@ enum ConversationState: Equatable {
 final class AppState {
     // User-facing state
     var conversationState: ConversationState = .idle
-    var direction: ConversationDirection = .themToMe
+    var direction: ConversationDirection = .meToThem
     var errorMessage: String?
     var replayingEntryID: UUID?
+    var pendingTranscript: String = ""
 
     var autoFlip: Bool = UserDefaults.standard.object(forKey: "autoFlip") as? Bool ?? true {
         didSet { UserDefaults.standard.set(autoFlip, forKey: "autoFlip") }
@@ -48,7 +54,6 @@ final class AppState {
     let personalityLoader: PersonalitySkillLoader
     let reachability: ReachabilityMonitor
 
-    // Injected after the ModelContainer is built so we can persist transcripts.
     var modelContext: ModelContext?
 
     init(audioSession: AudioSessionManager,
@@ -63,7 +68,6 @@ final class AppState {
         self.tts = tts
         self.personalityLoader = personalityLoader
         self.reachability = reachability
-
         wireSTTCallbacks()
     }
 
@@ -74,20 +78,54 @@ final class AppState {
         direction.flip()
     }
 
-    func micTapped() {
-        switch conversationState {
-        case .idle:
-            guard reachability.isConnected else {
-                errorMessage = "No internet — translation needs a network connection."
-                return
-            }
-            startListening()
-        case .listeningItalian, .listeningEnglish:
-            stt.stopListening()
-        case .translatingToEnglish, .translatingToItalian, .speakingEnglish, .speakingItalian:
-            // Busy — ignore extra taps so double-tapping doesn't crash anything.
-            break
+    /// Start listening in a specific direction (called by the two speaker buttons).
+    func startListeningAs(_ dir: ConversationDirection) {
+        guard conversationState == .idle else { return }
+        guard reachability.isConnected else {
+            errorMessage = "No internet — translation needs a network connection."
+            return
         }
+        direction = dir
+        startListening()
+    }
+
+    /// Stop the active listening session (tap-to-stop on the active button).
+    func stopListening() {
+        guard conversationState.isListening else { return }
+        stt.stopListening()
+    }
+
+    /// User confirmed the editable transcript — proceed to translate and speak.
+    func confirmTranslation() {
+        let text = pendingTranscript.trimmingCharacters(in: .whitespacesAndNewlines)
+        guard !text.isEmpty else { conversationState = .idle; return }
+        Task { await proceedWithTranslation(text, direction: direction) }
+    }
+
+    /// Discard the pending transcript and start listening again immediately.
+    func reRecord() {
+        pendingTranscript = ""
+        conversationState = .idle
+        guard reachability.isConnected else { return }
+        startListening()
+    }
+
+    /// Discard the pending transcript and return to idle.
+    func cancelPending() {
+        pendingTranscript = ""
+        conversationState = .idle
+    }
+
+    /// Inject a quick phrase directly into the confirmation screen.
+    func useQuickPhrase(_ phrase: String) {
+        guard conversationState == .idle else { return }
+        guard reachability.isConnected else {
+            errorMessage = "No internet — translation needs a network connection."
+            return
+        }
+        direction = .meToThem
+        pendingTranscript = phrase
+        conversationState = .pendingConfirmation
     }
 
     func replay(_ entry: TranscriptEntry) {
@@ -103,12 +141,12 @@ final class AppState {
     func stopReplay() {
         guard replayingEntryID != nil else { return }
         tts.stop()
-        // speak() catches CancellationError and returns → Task sets replayingEntryID = nil + state = .idle
     }
 
     func cancelCurrentTurn() {
         stt.cancel()
         tts.stop()
+        pendingTranscript = ""
         try? audioSession.restoreDefaultRoute()
         conversationState = .idle
     }
@@ -121,22 +159,6 @@ final class AppState {
             try ctx.save()
         } catch {
             errorMessage = error.localizedDescription
-        }
-    }
-
-    var statusText: String {
-        switch conversationState {
-        case .idle:
-            if !reachability.isConnected {
-                return "No connection — translation needs internet"
-            }
-            return "Tap to speak \(direction.sourceLanguageName)"
-        case .listeningItalian: return "Listening in Italian…"
-        case .listeningEnglish: return "Listening in English…"
-        case .translatingToEnglish: return "Translating to English…"
-        case .translatingToItalian: return "Translating to Italian…"
-        case .speakingEnglish: return "Playing English 🎧"
-        case .speakingItalian: return "Playing Italian 🔊"
         }
     }
 
@@ -180,22 +202,37 @@ final class AppState {
             return
         }
 
+        // Snapshot direction now — autoFlip or a tap cannot change it while we
+        // are not idle, but capture it explicitly for clarity and safety.
+        let capturedDirection = direction
+
+        if capturedDirection == .meToThem {
+            // Pause and show confirmation so the user can review/edit before Italian plays.
+            pendingTranscript = trimmed
+            conversationState = .pendingConfirmation
+            return
+        }
+
+        // themToMe: auto-translate Italian → English immediately.
+        await proceedWithTranslation(trimmed, direction: capturedDirection)
+    }
+
+    private func proceedWithTranslation(_ text: String, direction: ConversationDirection) async {
         conversationState = (direction == .themToMe) ? .translatingToEnglish : .translatingToItalian
 
         let translated: String
         do {
-            translated = try await translator.translate(trimmed, direction: direction)
+            translated = try await translator.translate(text, direction: direction)
         } catch {
             errorMessage = error.localizedDescription
             conversationState = .idle
             return
         }
 
-        persist(sourceText: trimmed, translatedText: translated, direction: direction)
-
+        persist(sourceText: text, translatedText: translated, direction: direction)
         await speak(translated, direction: direction)
 
-        if autoFlip { direction.flip() }
+        if autoFlip { self.direction.flip() }
         conversationState = .idle
     }
 
@@ -214,13 +251,10 @@ final class AppState {
 
         if direction == .meToThem {
             if !audioSession.privateMode {
-                // Partner needs to hear this — force output to the phone's loudspeaker.
                 do {
                     try audioSession.forceSpeakerOutput()
                     didOverride = true
-                } catch {
-                    // Non-fatal; fall back to default route.
-                }
+                } catch {}
             }
             conversationState = .speakingItalian
         } else {
@@ -230,7 +264,6 @@ final class AppState {
         do {
             try await tts.speak(text, locale: locale)
         } catch is CancellationError {
-            // user cancelled — fine
         } catch {
             errorMessage = error.localizedDescription
         }
@@ -238,5 +271,9 @@ final class AppState {
         if didOverride {
             try? audioSession.restoreDefaultRoute()
         }
+
+        // TTS can deactivate the shared AVAudioSession. Re-activate it so the
+        // next STT session can start the AVAudioEngine without failure.
+        audioSession.reactivate()
     }
 }

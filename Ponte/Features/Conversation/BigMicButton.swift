@@ -45,6 +45,8 @@ struct BigMicButton: View {
             ProgressView().tint(.white)
         case .speakingEnglish, .speakingItalian:
             Image(systemName: "speaker.wave.2.fill")
+        case .pendingConfirmation:
+            Image(systemName: "checkmark")
         }
     }
 
@@ -54,6 +56,7 @@ struct BigMicButton: View {
         case .listeningItalian, .listeningEnglish: return Color(red: 0.82, green: 0.34, blue: 0.2)
         case .translatingToEnglish, .translatingToItalian: return Color(red: 0.55, green: 0.28, blue: 0.18)
         case .speakingEnglish, .speakingItalian: return Color(red: 0.36, green: 0.50, blue: 0.42)
+        case .pendingConfirmation: return Color(red: 0.22, green: 0.53, blue: 0.34)
         }
     }
 
@@ -63,6 +66,7 @@ struct BigMicButton: View {
         case .listeningItalian, .listeningEnglish: return "Finish and translate"
         case .translatingToEnglish, .translatingToItalian: return "Translating"
         case .speakingEnglish, .speakingItalian: return "Speaking"
+        case .pendingConfirmation: return "Review translation"
         }
     }
 }

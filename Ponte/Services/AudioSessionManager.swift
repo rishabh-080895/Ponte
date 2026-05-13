@@ -50,6 +50,11 @@ final class AudioSessionManager {
         try AVAudioSession.sharedInstance().overrideOutputAudioPort(.none)
     }
 
+    // Re-activate the session after TTS, which can leave the session inactive.
+    func reactivate() {
+        try? AVAudioSession.sharedInstance().setActive(true, options: .notifyOthersOnDeactivation)
+    }
+
     private func updateRouteDescription() {
         let route = AVAudioSession.sharedInstance().currentRoute
         let outputs = route.outputs

@@ -55,6 +55,17 @@ final class STTService {
     }
 
     func startListening(locale: String) throws {
+        // Cancel any stale session so its delayed callbacks can't bleed into the new one.
+        recognitionTask?.cancel()
+        recognitionTask = nil
+        recognitionRequest = nil
+
+        // Ensure engine is stopped before reset.
+        if audioEngine.isRunning {
+            audioEngine.stop()
+            audioEngine.inputNode.removeTap(onBus: 0)
+        }
+
         guard SFSpeechRecognizer.authorizationStatus() == .authorized else {
             throw STTError.permissionDenied
         }
@@ -66,6 +77,14 @@ final class STTService {
         liveTranscript = ""
         hasDelivered = false
 
+        // Re-activate the audio session — AVSpeechSynthesizer can deactivate it
+        // after finishing, which causes AVAudioEngine.start() to fail silently.
+        do {
+            try AVAudioSession.sharedInstance().setActive(true, options: .notifyOthersOnDeactivation)
+        } catch {
+            throw STTError.engineFailure(error)
+        }
+
         let request = SFSpeechAudioBufferRecognitionRequest()
         request.shouldReportPartialResults = true
         if recognizer.supportsOnDeviceRecognition {
@@ -74,12 +93,11 @@ final class STTService {
         self.recognitionRequest = request
 
         let input = audioEngine.inputNode
+        // Reset engine so it re-negotiates hardware format with the session.
+        // Without this, starting after TTS picks up a stale sample-rate and fails.
+        audioEngine.reset()
         let format = input.outputFormat(forBus: 0)
         input.removeTap(onBus: 0)
-        // Capture the request locally so the audio-queue tap doesn't reach back
-        // through `self` (which is MainActor-isolated) on each buffer.
-        // `SFSpeechAudioBufferRecognitionRequest.append(_:)` is safe to call from
-        // any thread.
         input.installTap(onBus: 0, bufferSize: 1024, format: format) { buffer, _ in
             request.append(buffer)
         }
@@ -146,7 +164,9 @@ final class STTService {
         }
         audioEngine.inputNode.removeTap(onBus: 0)
         recognitionRequest = nil
+        let task = recognitionTask
         recognitionTask = nil
+        task?.cancel()
         isListening = false
     }
 }
