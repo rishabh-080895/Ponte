@@ -13,7 +13,10 @@
       "Bash(ls ~/.ssh/id_*.pub 2>/dev/null || echo \"no ssh key\")",
       "Bash(pip3 install *)",
       "Bash(python3 -c ' *)",
-      "Bash(python3)"
+      "Bash(python3)",
+      "Bash(xcodegen generate *)",
+      "Bash(brew install *)",
+      "Bash(swift -typecheck /Users/apple/projects/Italian/Ponte/Ponte/Features/Phrases/PhrasesView.swift)"
     ]
   }
 }

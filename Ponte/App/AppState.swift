@@ -46,6 +46,14 @@ final class AppState {
         didSet { UserDefaults.standard.set(showBothLanguages, forKey: "showBothLanguages") }
     }
 
+    // AI Suggestions
+    var aiSuggestions: [PhraseSuggestion] = []
+    var isLoadingAISuggestions: Bool = false
+    var playingPhraseID: UUID? = nil
+    var itineraryContext: String = UserDefaults.standard.string(forKey: "itineraryContext") ?? "" {
+        didSet { UserDefaults.standard.set(itineraryContext, forKey: "itineraryContext") }
+    }
+
     // Services
     let audioSession: AudioSessionManager
     let stt: STTService
@@ -53,6 +61,7 @@ final class AppState {
     let tts: TTSEngine
     let personalityLoader: PersonalitySkillLoader
     let reachability: ReachabilityMonitor
+    let aiSuggestionService = AISuggestionService()
 
     var modelContext: ModelContext?
 
@@ -164,6 +173,40 @@ final class AppState {
 
     var isMicDisabled: Bool {
         !reachability.isConnected && conversationState == .idle
+    }
+
+    // MARK: - AI Suggestions
+
+    func fetchAISuggestions(recentTranscript: String = "") async {
+        guard !isLoadingAISuggestions else { return }
+        guard reachability.isConnected else {
+            errorMessage = "No internet — AI suggestions need a network connection."
+            return
+        }
+        isLoadingAISuggestions = true
+        defer { isLoadingAISuggestions = false }
+        do {
+            aiSuggestions = try await aiSuggestionService.suggest(
+                recentTranscript: recentTranscript,
+                itineraryContext: itineraryContext
+            )
+        } catch {
+            errorMessage = error.localizedDescription
+        }
+    }
+
+    func playPhraseSuggestion(_ suggestion: PhraseSuggestion) {
+        if playingPhraseID == suggestion.id {
+            tts.stop()
+            return
+        }
+        guard conversationState == .idle else { return }
+        Task {
+            playingPhraseID = suggestion.id
+            await speak(suggestion.fullItalian, direction: .meToThem)
+            playingPhraseID = nil
+            conversationState = .idle
+        }
     }
 
     // MARK: - Private orchestration

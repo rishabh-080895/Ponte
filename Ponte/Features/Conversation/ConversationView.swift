@@ -1,11 +1,14 @@
 import SwiftUI
 import SwiftData
 
+private enum AppTab { case translate, phrases }
+
 struct ConversationView: View {
     @Environment(AppState.self) private var app
     @Environment(\.modelContext) private var modelContext
     @Query(sort: \TranscriptEntry.timestamp, order: .forward) private var entries: [TranscriptEntry]
     @State private var showSettings = false
+    @State private var selectedTab: AppTab = .translate
 
     var body: some View {
         @Bindable var app = app
@@ -26,41 +29,54 @@ struct ConversationView: View {
                     .padding(.top, 4)
                     .padding(.bottom, 2)
 
-                    // Status label
-                    Text(headerText)
-                        .font(.caption.weight(.semibold))
-                        .foregroundStyle(.secondary)
-                        .tracking(1)
-                        .padding(.bottom, 6)
-                        .animation(.easeInOut(duration: 0.2), value: headerText)
+                    // Tab pill — Translate | Phrases
+                    tabPill
+                        .padding(.horizontal, 20)
+                        .padding(.bottom, 10)
 
-                    // Direction pill + swap
+                    // Direction pill — always visible
                     directionRow
                         .padding(.horizontal, 20)
                         .padding(.bottom, 10)
 
-                    // Main content — transcript list OR confirmation screen
-                    if app.conversationState == .pendingConfirmation {
-                        ConfirmationView()
-                            .environment(app)
-                            .transition(.move(edge: .bottom).combined(with: .opacity))
-                    } else {
-                        TranscriptList(
-                            entries: entries,
-                            showBothLanguages: app.showBothLanguages,
-                            liveTranscript: app.conversationState.isListening ? app.stt.liveTranscript : nil
-                        )
-                        .frame(maxWidth: .infinity, maxHeight: .infinity)
-                        .transition(.opacity)
-                    }
+                    if selectedTab == .translate {
+                        // Status label
+                        Text(headerText)
+                            .font(.caption.weight(.semibold))
+                            .foregroundStyle(.secondary)
+                            .tracking(1)
+                            .padding(.bottom, 6)
+                            .animation(.easeInOut(duration: 0.2), value: headerText)
 
-                    // Bottom panel — only when not in confirmation
-                    if app.conversationState != .pendingConfirmation {
-                        bottomPanel
+                        // Main content — transcript list OR confirmation screen
+                        if app.conversationState == .pendingConfirmation {
+                            ConfirmationView()
+                                .environment(app)
+                                .transition(.move(edge: .bottom).combined(with: .opacity))
+                        } else {
+                            TranscriptList(
+                                entries: entries,
+                                showBothLanguages: app.showBothLanguages,
+                                liveTranscript: app.conversationState.isListening ? app.stt.liveTranscript : nil
+                            )
+                            .frame(maxWidth: .infinity, maxHeight: .infinity)
+                            .transition(.opacity)
+                        }
+
+                        // Bottom panel — only when not in confirmation
+                        if app.conversationState != .pendingConfirmation {
+                            bottomPanel
+                        }
+                    } else {
+                        PhrasesView()
+                            .environment(app)
+                            .frame(maxWidth: .infinity, maxHeight: .infinity)
+                            .transition(.opacity)
                     }
                 }
             }
             .animation(.easeInOut(duration: 0.25), value: app.conversationState == .pendingConfirmation)
+            .animation(.easeInOut(duration: 0.2), value: selectedTab)
             .navigationBarHidden(true)
             .sheet(isPresented: $showSettings) {
                 SettingsView().environment(app)
@@ -76,6 +92,38 @@ struct ConversationView: View {
                 if app.modelContext == nil { app.modelContext = modelContext }
             }
         }
+    }
+
+    // MARK: - Tab pill
+
+    private var tabPill: some View {
+        HStack(spacing: 2) {
+            tabButton(icon: "mic.fill", label: "Translate", tab: .translate)
+            tabButton(icon: "text.bubble", label: "Phrases", tab: .phrases)
+        }
+        .padding(3)
+        .background(Capsule().fill(Color.black.opacity(0.07)))
+    }
+
+    private func tabButton(icon: String, label: String, tab: AppTab) -> some View {
+        Button { selectedTab = tab } label: {
+            HStack(spacing: 5) {
+                Image(systemName: icon)
+                    .font(.caption.weight(.semibold))
+                Text(label)
+                    .font(.subheadline.weight(.medium))
+            }
+            .foregroundStyle(selectedTab == tab ? Theme.ink : Color.secondary)
+            .padding(.horizontal, 22)
+            .padding(.vertical, 8)
+            .background(
+                Capsule()
+                    .fill(selectedTab == tab ? Color.white : Color.clear)
+                    .shadow(color: selectedTab == tab ? Color.black.opacity(0.08) : Color.clear, radius: 3, y: 1)
+            )
+            .animation(.easeInOut(duration: 0.18), value: selectedTab)
+        }
+        .buttonStyle(.plain)
     }
 
     // MARK: - Header
@@ -165,6 +213,11 @@ struct ConversationView: View {
     private var bottomPanel: some View {
         let translatingOrSpeaking = app.conversationState.isTranslating || app.conversationState.isSpeaking
         return VStack(spacing: 0) {
+            // AI suggestion bar
+            aiSuggestionBar
+                .padding(.horizontal, 20)
+                .padding(.bottom, 10)
+
             // Quick phrases
             quickPhrasesRow
                 .padding(.bottom, 14)
@@ -235,6 +288,39 @@ struct ConversationView: View {
         } else {
             app.startListeningAs(dir)
         }
+    }
+
+    // MARK: - AI suggestion bar
+
+    private var aiSuggestionBar: some View {
+        Button {
+            let transcript = entries.suffix(5)
+                .map { "\($0.sourceText) → \($0.translatedText)" }
+                .joined(separator: "\n")
+            Task { await app.fetchAISuggestions(recentTranscript: transcript) }
+            selectedTab = .phrases
+        } label: {
+            HStack {
+                Image(systemName: "sparkles")
+                    .font(.subheadline.weight(.semibold))
+                Text("Ask AI for what to say next")
+                    .font(.subheadline.weight(.medium))
+                Spacer()
+                Image(systemName: "chevron.right")
+                    .font(.caption.weight(.semibold))
+                    .foregroundStyle(Theme.aiPurple.opacity(0.5))
+            }
+            .foregroundStyle(Theme.aiPurple)
+            .padding(.horizontal, 16)
+            .padding(.vertical, 13)
+            .background(
+                RoundedRectangle(cornerRadius: 12)
+                    .fill(Theme.aiPanelBg)
+                    .overlay(RoundedRectangle(cornerRadius: 12)
+                        .stroke(Theme.aiPanelBorder, lineWidth: 1))
+            )
+        }
+        .buttonStyle(.plain)
     }
 
     // MARK: - Quick phrases
@@ -501,7 +587,10 @@ enum Theme {
     static let paper       = Color.white.opacity(0.72)
     static let pillBg      = Color(red: 0.902, green: 0.945, blue: 0.984)   // #E6F1FB
     static let pillText    = Color(red: 0.047, green: 0.267, blue: 0.486)   // #0C447C
-static let captureCard = Color(red: 0.980, green: 0.925, blue: 0.906)   // #FAECE7
-    static let captureBorder = Color(red: 0.941, green: 0.600, blue: 0.482) // #F0997B
-    static let confirmGreen  = Color(red: 0.114, green: 0.620, blue: 0.459) // #1D9E75
+    static let captureCard   = Color(red: 0.980, green: 0.925, blue: 0.906)   // #FAECE7
+    static let captureBorder = Color(red: 0.941, green: 0.600, blue: 0.482)  // #F0997B
+    static let confirmGreen  = Color(red: 0.114, green: 0.620, blue: 0.459)  // #1D9E75
+    static let aiPanelBg     = Color(red: 0.933, green: 0.929, blue: 0.996)  // #EEEDFE
+    static let aiPanelBorder = Color(red: 0.686, green: 0.663, blue: 0.925)  // #AFA9EC
+    static let aiPurple      = Color(red: 0.376, green: 0.337, blue: 0.784)  // #6056C8
 }
